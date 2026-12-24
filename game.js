@@ -190,6 +190,7 @@ export async function start() {
   const tags = [...$('labels').children]; tags.forEach((b, i) => b.onclick = () => open(i));
   city = createCity($('view'), {
     quality: opts.quality, still: () => !opts.move,
+    onDraw(path) { $('gfx').hidden = path < 4; $('view').style.visibility = path < 4 ? '' : 'hidden'; $('gfx-info').textContent = `روش رسم: ${['کامل', 'بدون لبه‌صافی', 'ساده', 'ساده، بدون سایه و بازتاب', 'ناموفق'][path]}. کارت گرافیک: `; const b = document.createElement('bdi'); b.textContent = city.gpu(); $('gfx-info').append(b); },
     onPick: n => { if (view === 'play' || view === 'arena') return; city.select(n); plate(n); }, onPlaza: i => { if (view !== 'play' && view !== 'arena') open(i); },
     onFrame() { if ($('labels').hidden) return; tags.forEach((b, i) => { const s = city.project(i, spots[i]); b.style.visibility = s.ok ? 'visible' : 'hidden'; b.style.zIndex = 1000 - Math.round(s.d); b.style.transform = `translate(${s.x.toFixed(1)}px,${s.y.toFixed(1)}px) translate(-50%,-100%)`; }); },
   });

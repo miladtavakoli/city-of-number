@@ -21,7 +21,7 @@ export const plazaAt = i => new THREE.Vector3(blockAt(DISTRICTS[i].block[0]), 0,
 const SKY = /* glsl */`
 vec3 skyCol(vec3 d, float t){
   vec2 az = normalize(d.xz + 1e-5);
-  float s = pow(dot(az, normalize(vec2(-.42,-.91)))*.5+.5, 2.5);
+  float s = pow(max(dot(az, normalize(vec2(-.42,-.91)))*.5+.5, 1e-4), 2.5);
   vec3 hor = mix(vec3(.50,.36,.40), vec3(1.25,.52,.17), s);
   vec3 mid = mix(vec3(.22,.29,.42), vec3(.72,.42,.32), s);
   vec3 zen = vec3(.055,.15,.30);
@@ -32,6 +32,12 @@ vec3 skyCol(vec3 d, float t){
   vec3 c = mix(hor, mid, smoothstep(0., .22, y));
   return mix(c, zen, smoothstep(.12, .75, y));
 }`;
+// One NaN or infinite pixel is enough for the bloom to blacken the whole picture, and GPUs differ in where they
+// produce one. Comparisons with NaN are false, so this turns such pixels black before anything can spread them.
+const CLEAN = 'gl_FragColor = vec4(mix(vec3(0.), clamp(gl_FragColor.rgb, 0., 60.), greaterThanEqual(gl_FragColor.rgb, vec3(0.))), gl_FragColor.a >= 0. ? min(gl_FragColor.a, 1.) : 1.);\n';
+// Fog is mixed in linear light, so tone mapping has to follow it when a material draws straight to the screen.
+const FINISH = CLEAN + THREE.ShaderChunk.tonemapping_fragment + '\n' + THREE.ShaderChunk.colorspace_fragment;
+THREE.ShaderChunk.tonemapping_fragment = THREE.ShaderChunk.colorspace_fragment = '';
 THREE.ShaderChunk.fog_pars_vertex = '#ifdef USE_FOG\nvarying float vFogDepth;\nvarying vec3 vFogDir;\n#endif';
 THREE.ShaderChunk.fog_vertex = '#ifdef USE_FOG\nvFogDepth = -mvPosition.z;\nvFogDir = transpose(mat3(viewMatrix)) * mvPosition.xyz;\n#endif';
 THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG
@@ -43,7 +49,8 @@ THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
   float wy = max(cameraPosition.y + vFogDir.y, 0.);
   float k = fogDensity * dist * (.35 + .65 * exp(-wy * .03));
   gl_FragColor.rgb = mix(gl_FragColor.rgb, skyCol(vec3(fd.x, .015, fd.z), fogColor.r), 1. - exp(-k*k)); }
-#endif`;
+#endif
+${FINISH}`;
 
 // Ulam spiral on an even grid: 1 sits in the middle and primes line up on diagonals.
 function ulam(size) {
@@ -92,7 +99,8 @@ export function createCity(canvas, opts) {
           c=mix(c,lit,w*fade*.72);
           vec2 g=floor(d.xz/(d.y+.3)*170.); float st=step(.9975,h(g))*smoothstep(.25,.6,d.y)*smoothstep(.45,1.,uDusk); c+=st*(1.-w)*.9; }
         c += uDisc*smoothstep(.99955,.99975,sd)*vec3(16.,7.,2.4);
-        gl_FragColor=vec4(c,1.); }`,
+        gl_FragColor=vec4(c,1.);
+${FINISH} }`,
   }));
   sky.frustumCulled = false; scene.add(sky);
 
@@ -109,9 +117,9 @@ export function createCity(canvas, opts) {
     const el = THREE.MathUtils.lerp(.165, .06, t);
     sunDir.set(-.42, 0, -.91).normalize().multiplyScalar(Math.cos(el)).setY(Math.sin(el));
     sun.position.copy(sunDir).multiplyScalar(480);
-    sun.color.setRGB(1, .5 - .2 * t, .22 - .12 * t); sun.intensity = 6 - 3.4 * t; fill.intensity = .95 - .55 * t; stage.intensity = 60 + 90 * t;
+    sun.color.setRGB(1, .5 - .2 * t, .22 - .12 * t); sun.intensity = 6 - 3.4 * t; fill.intensity = (.95 - .55 * t) * (path > 2 ? 3 : 1); stage.intensity = 60 + 90 * t;
     sky.material.uniforms.uDisc.value = 0; envScene.add(sky);
-    env?.dispose(); env = pmrem.fromScene(envScene, .02, 1, 4000); scene.environment = env.texture; scene.environmentIntensity = 1 - .15 * t;
+    env?.dispose(); env = pmrem.fromScene(envScene, .02, 1, 4000); scene.environment = path > 2 ? null : env.texture; scene.environmentIntensity = 1 - .15 * t;
     scene.add(sky); sky.material.uniforms.uDisc.value = 1;
     water.material.uniforms.sunDirection.value.copy(sunDir);
     renderer.shadowMap.needsUpdate = true;
@@ -243,7 +251,7 @@ export function createCity(canvas, opts) {
         .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, .55, glass * (1. - lit));')
         .replace('#include <emissivemap_fragment>', `
           totalEmissiveRadiance += lit * warm * (.75 + uDusk * .55) + plq * (.35 + .5 * uDusk);
-          float wd = length(vW.xz - uWave.xy); float ring = uWave.z < 0. ? 0. : exp(-pow((wd - uWave.z) * .16, 2.)) * uWave.w; totalEmissiveRadiance += ring * vec3(1., .5, .18) * (.15 + glass * 2.2);`);
+          float wd = length(vW.xz - uWave.xy); float ring = uWave.z < 0. ? 0. : exp(-(wd - uWave.z) * (wd - uWave.z) * .0256) * uWave.w; totalEmissiveRadiance += ring * vec3(1., .5, .18) * (.15 + glass * 2.2);`);
     };
     mat.customProgramCacheKey = () => 'tower' + k;
     const im = new THREE.InstancedMesh(geos[k], mat, list.length), M = new THREE.Matrix4(), C = new THREE.Color();
@@ -466,16 +474,32 @@ export function createCity(canvas, opts) {
 
   // ---------- rendering ----------
   let composer, bloom, quality = 'auto', ratio = 1, lite = false;
+  // Drawing paths, richest first: 0 full, 1 no multisampling, 2 straight to the screen, 3 also without shadows and reflections.
+  // Some phone GPUs accept a path and still draw nothing, so the result is measured and the next path tried.
+  let path = 0, seen = 0, ok = false;
+  const px = new Uint8Array(4), SPOTS = [[.5, .97], [.08, .75], [.92, .75], [.5, .6], [.3, .5], [.7, .5], [.5, .4]];
+  function black() {
+    const gl = renderer.getContext(); renderer.setRenderTarget(null);
+    return SPOTS.every(([x, y]) => { gl.readPixels(Math.floor(x * canvas.width), Math.floor(y * canvas.height), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return px[0] + px[1] + px[2] < 9; });
+  }
+  function check() {
+    seen++; if (path > 3 || !(seen === 4 || seen === 30 || seen % 300 === 0)) return;
+    if (!black()) { if (!ok) { ok = true; opts.onDraw?.(path); } return; }
+    path++; seen = 0; ok = false; console.warn('Nothing was drawn, trying drawing path', path);
+    if (path > 3) return opts.onDraw?.(path);
+    if (path === 3) { renderer.shadowMap.enabled = false; scene.environment = null; fill.intensity *= 3; scene.traverse(o => { for (const m of [o.material].flat()) if (m) m.needsUpdate = true; }); }
+    makeComposer(); resize();
+  }
   function resize() {
     W = canvas.clientWidth || innerWidth; H = canvas.clientHeight || innerHeight; renderer.setPixelRatio(ratio); renderer.setSize(W, H, false); camera.aspect = W / H;
     composer?.setPixelRatio(ratio); composer?.setSize(W, H); view();
   }
   function view() { camera.setViewOffset(W, H, inset[0] / 2, inset[1] / 2, W, H); }
   function makeComposer() {
-    composer?.dispose(); const rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: lite ? 0 : 4 });
+    composer?.dispose(); composer = bloom = null; if (path > 1) return; const rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: lite || path ? 0 : 4 });
     composer = new EffectComposer(renderer, rt); composer.addPass(new RenderPass(scene, camera)); bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), .42, .55, 1.0); composer.addPass(bloom); composer.addPass(new OutputPass());
   }
-  function setQuality(q) { quality = q; lite = q === 'low'; ratio = lite ? Math.min(devicePixelRatio, 1) : Math.min(devicePixelRatio, 2); water.visible = !lite; plainSea.visible = lite; makeComposer(); resize(); slow = 0; frames = 0; dirty(); }
+  function setQuality(q) { quality = q; lite = q === 'low'; ratio = lite ? Math.min(devicePixelRatio, 1) : Math.min(devicePixelRatio, 2); water.visible = !lite; plainSea.visible = lite; makeComposer(); resize(); slow = 0; frames = 0; seen = 0; dirty(); }
   let last = performance.now(), slow = 0, frames = 0, simT = 0;
   const powTo = new Float32Array(DISTRICTS.length), lampCol = new THREE.Color();
   function frame(now) {
@@ -496,7 +520,7 @@ export function createCity(canvas, opts) {
     controls.target.x = THREE.MathUtils.clamp(controls.target.x, -190, 190); controls.target.z = THREE.MathUtils.clamp(controls.target.z, -190, 190); controls.target.y = THREE.MathUtils.clamp(controls.target.y, 0, 60);
     controls.update(); if (camera.position.y < 3) camera.position.y = 3;
     if (Math.abs(inset[0] - insetTo[0]) + Math.abs(inset[1] - insetTo[1]) > .5) { const k = still ? 1 : Math.min(1, dt * 5); inset = inset.map((v, i) => v + (insetTo[i] - v) * k); view(); }
-    sky.position.copy(camera.position); composer.render(dt); opts.onFrame();
+    sky.position.copy(camera.position); composer ? composer.render(dt) : renderer.render(scene, camera); check(); opts.onFrame();
   }
 
   DISTRICTS.forEach((d, i) => setExhibit(i, d.arena ? { type: 'arena', players: [7, 10, 5, 8].map((score, k) => ({ name: 'آبپت'[k], score })), prop: { type: 'dice', ok: [], n: 1 } } : d.own ? { type: 'cols', vals: [3, 1, 4, 1, 5, 9, 2, 6] } : d.rounds[0](rng(4)).ex));
@@ -512,6 +536,7 @@ export function createCity(canvas, opts) {
     setPower(arr, dusk) { powTo.set(arr); if (Math.abs(dusk - U.uDusk.value) > .001) setDusk(dusk); },
     wave(i) { if (!opts.still()) U.uWave.value.set(plazas[i].x, plazas[i].z, 0, 1); },
     project(i, out) { V3.copy(plazas[i]).setY(17).project(camera); out.x = (V3.x + 1) / 2 * W; out.y = (1 - V3.y) / 2 * H; out.ok = V3.z < 1 && out.x > -60 && out.x < W + 60 && out.y > 0 && out.y < H; out.d = camera.position.distanceTo(plazas[i]); return out; },
-    debug: { camera, controls, renderer, scene, U },
+    gpu() { const gl = renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'); return String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); },
+    debug: { camera, controls, renderer, scene, U, gfx: () => path },
   };
 }
