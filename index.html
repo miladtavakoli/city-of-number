@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>شهر اعداد</title>
+<meta name="claude:search" content="شهر اعداد، بازی سه‌بعدی فارسی برای یادگیری آمار و محاسبات. A 3D math game in Persian: a sunset island city of 1,500 numbered towers. Eighty story puzzles on statistics, probability, Bayes, sampling, finance and counting light up ten districts. A free-for-all arena has 14 separate mini-games against computer rivals or friends online. Also a scenario workshop for your own data and a prime number explorer. Made with Three.js.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body>
+<main>
+  <canvas id="view" aria-label="نمای سه‌بعدی شهر اعداد. همهٔ محله‌ها از فهرست کنار صفحه هم باز می‌شوند."></canvas>
+  <div id="labels" aria-hidden="true"></div>
+  <header>
+    <h1>شهر اعداد</h1>
+    <p id="score"></p>
+    <nav aria-label="ابزارهای شهر">
+      <button id="go-home">نمای شهر</button>
+      <button id="go-arena">نبرد همگانی</button>
+      <button id="go-shop">کارگاه</button>
+      <button id="go-set">تنظیمات</button>
+    </nav>
+  </header>
+  <section id="panel" aria-label="مأموریت" hidden></section>
+  <div id="load" role="status">
+    <strong>شهر اعداد</strong>
+    <p id="load-text">برج‌ها در حال ساخته شدن هستند…</p>
+    <button id="retry" class="main" hidden>بارگذاری دوباره</button>
+  </div>
+</main>
+
+<dialog id="shop" aria-labelledby="shop-h">
+  <div class="top"><h2 id="shop-h">کارگاه سناریو</h2><button data-close>بستن</button></div>
+  <p>داده‌های خودتان را به یک مأموریت تبدیل کنید. هر عدد یک برج در «میدان شما» می‌شود و بازی پاسخ را خودش حساب می‌کند.</p>
+  <form id="shop-form" novalidate>
+    <label for="s-name">نام سناریو</label><input id="s-name" maxlength="50" autocomplete="off">
+    <label for="s-story">داستان</label><textarea id="s-story" rows="3" maxlength="400"></textarea>
+    <label for="s-data">داده‌ها (۳ تا ۱۲ عدد)</label><input id="s-data" autocomplete="off" aria-describedby="s-out">
+    <label for="s-measure">بازیکن چه چیزی را حساب کند؟</label><select id="s-measure"></select>
+    <p id="s-out" role="status"></p>
+    <div class="row"><button class="main" type="submit">ساختن و بازی کردن</button><button type="button" id="s-copy">کپی کد سناریو</button></div>
+  </form>
+  <h3>سناریوهای ذخیره‌شده</h3>
+  <ul id="s-list"></ul>
+  <form id="s-load"><label for="s-code">کد سناریوی دیگران</label><div class="row"><input id="s-code" dir="ltr" autocomplete="off"><button>باز کردن کد</button></div><p id="s-load-out" role="status"></p></form>
+</dialog>
+
+<dialog id="settings" aria-labelledby="set-h">
+  <div class="top"><h2 id="set-h">تنظیمات</h2><button data-close>بستن</button></div>
+  <label for="q-sel">کیفیت تصویر</label>
+  <select id="q-sel"><option value="auto">خودکار</option><option value="high">بالا (بازتاب شهر در آب)</option><option value="low">سبک (برای دستگاه‌های ضعیف‌تر)</option></select>
+  <label class="check"><input type="checkbox" id="o-move"> حرکت خودرو، آب و دوربین</label>
+  <label class="check"><input type="checkbox" id="o-sound"> صدای پاسخ</label>
+  <h3>کنترل دوربین</h3>
+  <p>با موس بکشید تا جابه‌جا شوید، با کلیک راست بچرخید و با چرخ موس نزدیک شوید. روی صفحهٔ لمسی، یک انگشت جابه‌جا می‌کند و دو انگشت می‌چرخاند و بزرگ می‌کند. روی صفحه‌کلید، کلیدهای جهت یا W A S D حرکت‌اند و Q و E ارتفاع.</p>
+  <button id="reset">پاک کردن پیشرفت بازی</button>
+</dialog>
+
+<script type="module">
+const fail = t => { document.getElementById('load').hidden = false; document.getElementById('load-text').textContent = t; document.getElementById('retry').hidden = false; };
+document.getElementById('retry').onclick = () => location.reload();
+import('./game.js').then(m => m.start()).catch(e => {
+  console.error(e);
+  fail(/webgl/i.test(e?.message) ? 'این مرورگر WebGL2 ندارد یا خاموش است، و شهر بدون آن ساخته نمی‌شود.' : 'فایل‌های شهر کامل نرسیدند. اتصال اینترنت را بررسی کنید و دوباره بارگذاری کنید.');
+});
+</script>
+</body>
+</html>
